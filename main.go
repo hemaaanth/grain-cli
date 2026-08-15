@@ -140,7 +140,11 @@ func execute(cfg *Config, cmd *Cmd, argVals map[string]string, rawJSON string, f
 		return paginate(cfg, cmd, u, body)
 	}
 
-	resp, err := cfg.do(cmd.Method, u, body)
+	accept := "application/json"
+	if kind == "text" || kind == "binary" {
+		accept = "*/*"
+	}
+	resp, err := cfg.do(cmd.Method, u, body, accept)
 	if err != nil {
 		return fail(3, "request failed: %v", err)
 	}
@@ -163,6 +167,14 @@ func execute(cfg *Config, cmd *Cmd, argVals map[string]string, rawJSON string, f
 		if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
 			return fail(3, "decoding JSON response: %v", err)
 		}
+		// For a list envelope, --fields prunes the items, not the wrapper
+		// (matches --page-all), so `--fields id` keeps {list:[...], cursor}.
+		if cmd.List != "" {
+			if err := cfg.emitList(v, cmd.List); err != nil {
+				return fail(1, "%s", err.Error())
+			}
+			return 0
+		}
 		if err := cfg.emitJSON(v); err != nil {
 			return fail(1, "%s", err.Error())
 		}
@@ -179,7 +191,7 @@ func paginate(cfg *Config, cmd *Cmd, u string, body []byte) int {
 	enc := json.NewEncoder(os.Stdout) // compact: NDJSON is one object per line
 	for {
 		b, _ := json.Marshal(obj)
-		resp, err := cfg.do(cmd.Method, u, b)
+		resp, err := cfg.do(cmd.Method, u, b, "application/json")
 		if err != nil {
 			return fail(3, "request failed: %v", err)
 		}

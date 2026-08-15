@@ -85,7 +85,11 @@ func buildBody(rawJSON string, flagBody map[string]any) ([]byte, error) {
 }
 
 // do sends the request with rate-limit (429) and transient-5xx retries.
-func (cfg *Config) do(method, u string, body []byte) (*http.Response, error) {
+// accept sets the Accept header; text/binary endpoints reject application/json.
+func (cfg *Config) do(method, u string, body []byte, accept string) (*http.Response, error) {
+	if accept == "" {
+		accept = "application/json"
+	}
 	const maxRetries = 5
 	for attempt := 0; ; attempt++ {
 		var r io.Reader
@@ -98,7 +102,7 @@ func (cfg *Config) do(method, u string, body []byte) (*http.Response, error) {
 		}
 		req.Header.Set("Authorization", "Bearer "+cfg.Token)
 		req.Header.Set("Public-Api-Version", cfg.APIVersion)
-		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept", accept)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -154,6 +158,25 @@ func dryRun(method, u string, body []byte, version string) error {
 func (cfg *Config) emitJSON(v any) error {
 	if paths := parseFields(cfg.Fields); len(paths) > 0 {
 		v = pruneValue(v, paths)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	if !cfg.Raw {
+		enc.SetIndent("", "  ")
+	}
+	return enc.Encode(v)
+}
+
+// emitList prints a list envelope, applying --fields to the items array only
+// (the wrapper and cursor are preserved).
+func (cfg *Config) emitList(v any, listKey string) error {
+	if paths := parseFields(cfg.Fields); len(paths) > 0 {
+		if m, ok := v.(map[string]any); ok {
+			if items, ok := m[listKey].([]any); ok {
+				for i := range items {
+					items[i] = pruneValue(items[i], paths)
+				}
+			}
+		}
 	}
 	enc := json.NewEncoder(os.Stdout)
 	if !cfg.Raw {
